@@ -1,0 +1,34 @@
+{
+  "name": "magpie-plugin-openminds",
+  "version": "0.1.0",
+  "description": "OpenMinds Magpie 供应商插件：多账号登录、每日领取、用量与模型会话轮次处理",
+  "type": "module",
+  "main": "./index.mjs",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SorenBoot/magpie-plugin-openminds.git"
+  },
+  "homepage": "https://github.com/SorenBoot/magpie-plugin-openminds#readme",
+  "bugs": { "url": "https://github.com/SorenBoot/magpie-plugin-openminds/issues" },
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "files": [
+    "index.mjs", "api.mjs", "browser.mjs", "history.mjs",
+    "turn-limits.mjs", "stream-limits.mjs", "icon.png",
+    "scripts/smoke.mjs", "README.md", "LICENSE"
+  ],
+  "license": "MIT",
+  "keywords": ["magpie", "magpie-plugin", "openminds", "checkin"],
+  "magpie": {
+    "name": "OpenMinds",
+    "summary": {
+      "zh": "浏览器、API Key 或网页令牌登录，多账号、每日领取、Astra 额度与长会话轮次处理。",
+      "en": "OpenMinds sign-in, multiple accounts, daily credits, Astra balance and adaptive conversation history."
+    },
+    "maxConcurrency": 4,
+    "options": { "historyPacking": true }
+  }
+}
