@@ -23,6 +23,7 @@
   "license": "MIT",
   "keywords": ["magpie", "magpie-plugin", "openminds", "checkin"],
   "magpie": {
+    "icon": "https://raw.githubusercontent.com/SorenBoot/magpie-plugin-openminds/main/icon.png",
     "name": "OpenMinds",
     "summary": {
       "zh": "浏览器、API Key 或网页令牌登录，多账号、每日领取、Astra 额度与长会话轮次处理。",
