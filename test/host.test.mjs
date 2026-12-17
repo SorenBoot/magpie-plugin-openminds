@@ -21,6 +21,11 @@ test("真实 Magpie 宿主加载、多账号保存、重启恢复与续期写回
     const slot = token === "web-two" || token === "sk-two" ? 2 : 1
     const json = value => { response.setHeader("content-type", "application/json"); response.end(JSON.stringify(value)) }
     const panel = data => json({ code: 0, data })
+    if (path === "/") return response.end('<script type="module" src="/assets/index-fixture.js"></script>')
+    if (path === "/assets/index-fixture.js") return response.end('import("./KeysView-fixture.js")')
+    if (path === "/assets/KeysView-fixture.js") {
+      return response.end('function config(platform){const models={"gpt-6.1-sol":{name:"Configured Sol",limit:{context:950000,output:64000},variants:{low:{},high:{}}}};return platform==="openai"?provider.models=models:provider}')
+    }
     if (path === "/api/v1/auth/me") return panel({ id: slot, email: `account${slot}@openminds.test`, balance: 20 })
     if (path === "/api/v1/groups/available") return panel([{ id: 1, name: "公益", platform: "openai", rate_multiplier: 1, status: "active" }])
     if (path === "/api/v1/keys") return panel({ page: 1, page_size: 100, total: 1, pages: 1,
@@ -101,7 +106,9 @@ test("真实 Magpie 宿主加载、多账号保存、重启恢复与续期写回
   await writeFile(authPath, JSON.stringify(saved))
   await start()
   const restored = await rpc("providers")
-  assert.ok(restored.find(item => item.id === "openminds").signedIn)
+  const restoredProvider = restored.find(item => item.id === "openminds")
+  assert.ok(restoredProvider.signedIn)
+  assert.equal(restoredProvider.models.find(model => model.id === "gpt-6.1-sol").context, 950000)
   await rpc("usage", { provider: "openminds", account: one.account })
   const renewed = JSON.parse(await readFile(authPath, "utf8"))
   assert.equal(renewed[one.account].panelToken, "web-renewed")

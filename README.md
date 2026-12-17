@@ -2,14 +2,14 @@
 
 [OpenMinds 公益站](https://openminds.one/usage) 的 Magpie 供应商插件，供应商 ID 为 `openminds`，模型以 `openminds/gpt-6.1-sol` 这样的名称出现。
 
-支持浏览器、API Key、网页令牌三种登录，多账号、网页会话续期、每日领取、钱包与 Astra 专属额度、今日用量、分组模型路由，以及普通和流式 Responses 的动态会话轮次处理。运行时无需安装依赖，使用 Node.js 22 以上版本或 Magpie 自带的 Bun。
+支持浏览器、API Key、网页令牌三种登录，多账号、网页会话续期、每日领取、钱包与 Astra 专属额度、今日用量、分组模型路由，以及普通和流式 Responses 的动态会话轮次处理。使用 Node.js 22 以上版本或 Magpie 自带的 Bun；Magpie 安装插件时自动安装解析依赖。
 
 ## 安装
 
-在 Magpie 的插件页添加 `SorenBoot/magpie-plugin-openminds`，或执行：
+在 Magpie 的插件页添加 `baotianxia/magpie-plugin-openminds`，或执行：
 
 ```powershell
-magpie plugin add github:SorenBoot/magpie-plugin-openminds
+magpie plugin add github:baotianxia/magpie-plugin-openminds
 magpie plugin login openminds
 magpie provider test openminds
 magpie quota openminds
@@ -18,12 +18,13 @@ magpie quota openminds
 本地开发可在克隆后的项目目录安装：
 
 ```powershell
-git clone https://github.com/SorenBoot/magpie-plugin-openminds.git
+git clone https://github.com/baotianxia/magpie-plugin-openminds.git
 cd magpie-plugin-openminds
+bun install
 magpie plugin add .
 ```
 
-每日领取使用 Magpie 的签到调度。在「供应商 → OpenMinds → 编辑 → 高级 → 签到」开启对应账号并设置时间；插件本身不启动定时任务。插件的启用开关和自动签到开关分别控制加载和领取。
+每日领取使用 Magpie 的签到调度。在「设置 → 用量 → 插件」开启 OpenMinds 自动领取；进入 OpenMinds 供应商编辑页的签到设置，选择「本供应商自己的签到时间」即可独立设定时间，留空时沿用全局签到时间。时间按 Magpie 设置页面所在时区解释。插件本身不启动定时任务；插件加载开关与自动领取开关分别控制加载和领取。
 
 ## 登录与账号
 
@@ -82,9 +83,11 @@ Magpie 会在令牌到期前调用续期钩子。面板返回 401 时也会续�
 
 ## 模型与会话轮次
 
-模型目录来自各分组 Key 的实时 `/v1/models`。同名模型保留一条，优先已知有余额的分组，再优先主分组和较低倍率；发请求时使用所选分组的 Key，模型 ID 保持原名。当前接入 OpenAI 分组和 Responses，图片生成模型不列出。
+通过网页会话登录时，插件先用当前 API Key 精确匹配 OpenMinds 面板中的密钥和分组，再读取 OpenMinds 网页「使用 API 密钥 → OpenCode」配置生成器中的 OpenAI 模型表，取得该配置对应的模型名称、上下文/输出上限和推理档位。该页面按密钥分组的平台选择模型表，并在浏览器端将模型表、网关地址与所选 Key 组合成 OpenCode JSON；插件解析的是当前网页生成器，不内置示例模型表，也不执行网页脚本。读取公开网页资源时不携带 API Key 或网页令牌。插件仍以各分组 Key 的 `/v1/models` 结果决定已知可用模型的分组路由；配置包含但实时模型接口未列出的型号时，使用当前输入 API Key 所属分组的 Key。
 
-GPT-6.1 Sol、GPT-6 Astra 的客户端规格为 1,050,000 总上下文、128,000 最大输出，参考已有插件的模型配置，未实测本站完整窗口。未知模型使用 128,000 / 32,768，不凭名字推定推理能力。刷新目录只查询模型，不发送付费能力探测。
+同名模型保留一条，优先已知有余额的分组，再优先主分组和较低倍率；发请求时使用所选分组的 Key，模型 ID 保持原名。只用 API Key 登录、网页配置无法读取或当前密钥无法匹配时，仍回退到 `/v1/models`；密钥无法匹配时不会将配置中独有的模型错误地路由到其他分组。当前接入 OpenAI 分组和 Responses，图片生成模型不列出。
+
+网页会话登录时，各模型的规格以 OpenMinds 当前 OpenCode 配置生成器返回的配置为准。普通 API Key 登录或配置读取失败时，未识别型号仍使用 128,000 / 32,768 的保守默认值；刷新目录只查询模型，不发送付费能力探测。
 
 轮次限制根据上游明确的 `session_turn_limit_exceeded` 动态学习，区分用户轮数和模型输出条目数：
 
@@ -131,6 +134,8 @@ node --test
 ```
 
 这两项使用本地测试接口和测试令牌，验证真实宿主的加载、多账号保存、重启恢复与续期，以及真实浏览器的空白 profile、会话捕获和清理；不会访问真实账号领取额度。
+
+2026-12-17 的本次验证：Node.js 默认回归 54 项通过、2 项可选测试跳过；另以本机 Magpie 宿主运行集成测试通过，验证了网页配置限额读取、多账号、重启恢复和续期。Bun 默认回归同样通过。正式 Magpie 刷新已读取当前账号 Key 所属 OpenAI 分组的 19 个模型，未发送付费模型探测请求。
 
 真实网站验证脚本：
 
