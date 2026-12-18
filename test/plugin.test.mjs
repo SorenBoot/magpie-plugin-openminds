@@ -17,6 +17,11 @@ async function fixture(t, options = {}) {
     token: "web-valid", refreshCalls: 0, claimCalls: 0, createCalls: 0, claimed: false, enabled: true,
     available: "12.5", claimAmount: "12.50", failedClaim: false, brokenPages: false, changedPages: false,
     invalidExplicit: false, keyUsage: true, invalidClaim: false, responseCeiling: 100, responseMode: "normal",
+    openCodeFailure: false,
+    openCodeModels: options.openCodeModels ?? {
+      "gpt-6.1-sol": { name: "GPT-6.1 Sol config", limit: { context: 1050000, output: 128000 }, variants: { low: {}, medium: {}, high: {}, xhigh: {}, max: {} } },
+      "gpt-6-astra": { name: "GPT-6 Astra config", limit: { context: 1050000, output: 128000 }, variants: { low: {}, medium: {}, high: {}, xhigh: {}, max: {} } },
+    },
     keys: [{ id: 1, key: "sk-sol", group_id: 1, status: "active" }, { id: 2, key: "sk-astra", group_id: 2, status: "active" }],
   }
   const server = createServer(async (request, response) => {
@@ -27,6 +32,22 @@ async function fixture(t, options = {}) {
     calls.push({ path: url.pathname, query: url.searchParams, method: request.method, headers: request.headers, body })
     const json = (value, status = 200) => { response.writeHead(status, { "content-type": "application/json" }); response.end(JSON.stringify(value)) }
     const panel = data => json({ code: 0, message: "success", data })
+    if (url.pathname === "/" && request.method === "GET") {
+      response.writeHead(200, { "content-type": "text/html" })
+      response.end('<script type="module" src="/assets/index-fixture.js"></script>')
+      return
+    }
+    if (url.pathname === "/assets/index-fixture.js" && request.method === "GET") {
+      response.writeHead(200, { "content-type": "application/javascript" })
+      response.end('const keysView = "KeysView-fixture.js";')
+      return
+    }
+    if (url.pathname === "/assets/KeysView-fixture.js" && request.method === "GET") {
+      if (state.openCodeFailure) return json({ error: "temporarily unavailable" }, 503)
+      response.writeHead(200, { "content-type": "application/javascript" })
+      response.end(`function buildConfig(platform){const models=${JSON.stringify(state.openCodeModels)};const provider={};return platform==="openai"?(provider.models=models,provider):provider}`)
+      return
+    }
     if (url.pathname === "/api/v1/auth/refresh") {
       state.refreshCalls++
       if (body.refresh_token !== "refresh-valid") return json({ code: "EXPIRED", message: "expired refresh" }, 401)
@@ -68,9 +89,10 @@ async function fixture(t, options = {}) {
       return json({ amount: state.claimAmount })
     }
     const key = request.headers.authorization?.slice(7)
-    if (key !== "sk-sol" && key !== "sk-astra") return json({ error: { code: "INVALID_KEY", message: "invalid key" } }, 401)
+    const groupId = state.keys.find(item => item.key === key && item.status === "active")?.group_id
+    if (!groupId) return json({ error: { code: "INVALID_KEY", message: "invalid key" } }, 401)
     if (url.pathname === "/v1/models") return json({ data: [
-      { id: key === "sk-astra" ? "gpt-6-astra" : "gpt-6.1-sol" }, { id: "gpt-image-1" },
+      { id: groupId === 2 ? "gpt-6-astra" : "gpt-6.1-sol" }, { id: "gpt-image-1" },
     ] })
     if (url.pathname === "/v1/usage") {
       if (!state.keyUsage) return json({ error: { code: "unsupported_endpoint", message: "only supports coding clients" } }, 404)
@@ -175,6 +197,68 @@ test("只在登录时为缺失分组建 Key；刷新目录只读且分组路由�
   await loader.fetch(new Request(f.origin + "/v1/chat/completions", { method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ model: "gpt-6-astra", messages: [{ role: "user", content: "OK" }] }) }))
   assert.equal(f.calls.at(-1).headers.authorization, "Bearer sk-astra")
+})
+
+test("网页 OpenCode 配置补全模型限额，目录外模型路由到输入 Key 所属分组", async t => {
+  const f = await fixture(t, { openCodeModels: {
+    "gpt-6.1-sol": { name: "Configured Sol", limit: { context: 950000, output: 64000 }, variants: { low: {}, high: {}, max: {} } },
+    "gpt-6-astra": { name: "Configured Astra", limit: { context: 1050000, output: 128000 }, variants: { low: {}, high: {} } },
+    "gpt-5.5": { name: "Configured but not in /models", limit: { context: 800000, output: 96000 }, variants: { none: {}, low: {}, high: {}, xhigh: {} } },
+  } })
+  f.auth.metadata.primaryGroup = 2
+  const models = await f.plugin.provider.models({ models: {} }, { auth: f.auth })
+  assert.deepEqual(Object.keys(models).sort(), ["gpt-5.5", "gpt-6-astra", "gpt-6.1-sol"])
+  assert.equal(models["gpt-6.1-sol"].name, "Configured Sol · 1×（Sol 公益）")
+  assert.deepEqual(models["gpt-6.1-sol"].limit, { context: 950000, output: 64000 })
+  assert.deepEqual(Object.keys(models["gpt-6.1-sol"].variants), ["low", "high"])
+  assert.equal(models["gpt-5.5"].name, "Configured but not in /models · 1×（Sol 公益）")
+  assert.deepEqual(models["gpt-5.5"].limit, { context: 800000, output: 96000 })
+  assert.deepEqual(Object.keys(models["gpt-5.5"].variants), ["none", "low", "high"])
+  assert.equal(f.auth.metadata.modelGroups["gpt-5.5"], 1)
+  assert.equal(models["gpt-5.5"].rate, 1)
+  const loader = await f.plugin.auth.loader(async () => f.auth)
+  await loader.fetch(f.origin + "/v1/responses", { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "gpt-5.5", input: [{ role: "user", content: "OK" }] }) })
+  assert.equal(f.calls.at(-1).headers.authorization, "Bearer sk-sol")
+  const assets = f.calls.filter(call => call.path === "/" || call.path.startsWith("/assets/"))
+  assert.equal(assets.length, 3)
+  assert.ok(assets.every(call => call.headers.authorization === undefined && call.headers.cookie === undefined))
+})
+
+test("读取 OpenCode 配置失败时沿用实时 /v1/models 目录", async t => {
+  const f = await fixture(t)
+  f.state.openCodeFailure = true
+  const models = await f.plugin.provider.models({ models: {} }, { auth: f.auth })
+  assert.deepEqual(Object.keys(models).sort(), ["gpt-6-astra", "gpt-6.1-sol"])
+  assert.equal(models["gpt-6.1-sol"].limit.context, 1050000)
+})
+
+test("当前 API Key 无法匹配活动分组时，不将仅在 OpenCode 配置中的模型路由给其他 Key", async t => {
+  const f = await fixture(t, { openCodeModels: {
+    "gpt-6.1-sol": { name: "Configured Sol", limit: { context: 950000, output: 64000 }, variants: { low: {}, high: {} } },
+    "gpt-5.5": { name: "Configured but not in /models", limit: { context: 800000, output: 96000 }, variants: { low: {}, high: {} } },
+  } })
+  f.auth.access = "sk-no-longer-active"
+  const models = await f.plugin.provider.models({ models: {} }, { auth: f.auth })
+  assert.deepEqual(Object.keys(models).sort(), ["gpt-6-astra", "gpt-6.1-sol"])
+  assert.equal(models["gpt-6.1-sol"].limit.context, 950000)
+  assert.equal(f.auth.metadata.modelGroups["gpt-5.5"], undefined)
+})
+
+test("同组有多个 API Key 时使用当前输入的 Key，且刷新目录不创建密钥", async t => {
+  const f = await fixture(t, { openCodeModels: {
+    "configured-model": { name: "Configured", limit: { context: 800000, output: 96000 }, variants: { low: {}, high: {} } },
+  } })
+  f.state.keys.push({ id: 3, key: "sk-selected", group_id: 1, status: "active" })
+  f.auth.access = "sk-selected"
+  await f.plugin.provider.models({ models: {} }, { auth: f.auth })
+  assert.equal(f.auth.metadata.groupKeys[1], "sk-selected")
+  assert.equal(f.auth.metadata.modelGroups["configured-model"], 1)
+  const loader = await f.plugin.auth.loader(async () => f.auth)
+  await loader.fetch(f.origin + "/v1/responses", { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "configured-model", input: [{ role: "user", content: "OK" }] }) })
+  assert.equal(f.calls.at(-1).headers.authorization, "Bearer sk-selected")
+  assert.equal(f.state.createCalls, 0)
 })
 
 test("可禁止登录创建 Key，不把空目录当作登录成功", async t => {

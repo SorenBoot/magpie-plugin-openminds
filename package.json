@@ -6,10 +6,10 @@
   "main": "./index.mjs",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/SorenBoot/magpie-plugin-openminds.git"
+    "url": "git+https://github.com/baotianxia/magpie-plugin-openminds.git"
   },
-  "homepage": "https://github.com/SorenBoot/magpie-plugin-openminds#readme",
-  "bugs": { "url": "https://github.com/SorenBoot/magpie-plugin-openminds/issues" },
+  "homepage": "https://github.com/baotianxia/magpie-plugin-openminds#readme",
+  "bugs": { "url": "https://github.com/baotianxia/magpie-plugin-openminds/issues" },
   "engines": { "node": ">=22" },
   "scripts": {
     "test": "node --test",
@@ -17,13 +17,13 @@
   },
   "files": [
     "index.mjs", "api.mjs", "browser.mjs", "history.mjs",
-    "turn-limits.mjs", "stream-limits.mjs", "icon.png",
+    "openminds-template.mjs", "turn-limits.mjs", "stream-limits.mjs", "icon.png",
     "scripts/smoke.mjs", "README.md", "LICENSE"
   ],
   "license": "MIT",
   "keywords": ["magpie", "magpie-plugin", "openminds", "checkin"],
   "magpie": {
-    "icon": "https://raw.githubusercontent.com/SorenBoot/magpie-plugin-openminds/main/icon.png",
+    "icon": "https://raw.githubusercontent.com/baotianxia/magpie-plugin-openminds/main/icon.png",
     "name": "OpenMinds",
     "summary": {
       "zh": "浏览器、API Key 或网页令牌登录，多账号、每日领取、Astra 额度与长会话轮次处理。",
@@ -31,5 +31,9 @@
     },
     "maxConcurrency": 4,
     "options": { "historyPacking": true }
+  },
+  "dependencies": {
+    "acorn": "^8.19.2",
+    "acorn-walk": "^8.3.5"
   }
 }

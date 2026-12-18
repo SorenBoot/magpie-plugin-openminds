@@ -5,6 +5,7 @@ import { openBrowserSession } from "./browser.mjs"
 import { countModelItems, packHistory } from "./history.mjs"
 import { createTurnLimitStore, limitScope, modelBudget, parseTurnFeedback } from "./turn-limits.mjs"
 import { inspectStream } from "./stream-limits.mjs"
+import { createOpenCodeModelLoader } from "./openminds-template.mjs"
 
 const PROVIDER = "openminds"
 const specs = {
@@ -14,19 +15,22 @@ const specs = {
 const keyOf = auth => auth?.key ?? auth?.access
 const efforts = ["low", "medium", "high", "xhigh", "max"]
 
-function modelEntry(id, name, baseUrl, group, funded = true) {
-  const spec = specs[id]
+function modelEntry(id, name, baseUrl, group, funded = true, configuredSpec) {
+  const spec = configuredSpec ?? specs[id]
+  const configuredLevels = spec?.variants && typeof spec.variants === "object" ? Object.keys(spec.variants) : efforts
   const levels = group?.maxEffort && efforts.includes(group.maxEffort)
-    ? efforts.slice(0, efforts.indexOf(group.maxEffort) + 1) : efforts
+    ? configuredLevels.filter(level => level === "none" || efforts.includes(level) && efforts.indexOf(level) <= efforts.indexOf(group.maxEffort))
+    : configuredLevels
+  const reasoning = Boolean(spec && configuredLevels.length)
   const title = name ?? spec?.name ?? id
   return {
     id,
     name: group ? `${title} · ${group.rate}×（${group.name}）${funded ? "" : "（余额不足）"}` : title,
     api: { id, url: baseUrl, npm: "@ai-sdk/openai" },
-    limit: { context: spec?.context ?? 128000, output: spec?.output ?? 32768 },
-    reasoning: Boolean(spec), tool_call: true,
+    limit: { context: spec?.limit?.context ?? spec?.context ?? 128000, output: spec?.limit?.output ?? spec?.output ?? 32768 },
+    reasoning, tool_call: true,
     modalities: { input: ["text"], output: ["text"] },
-    capabilities: { temperature: !spec, reasoning: Boolean(spec), toolcall: true, attachment: false, input: { text: true }, output: { text: true } },
+    capabilities: { temperature: !reasoning, reasoning, toolcall: true, attachment: false, input: { text: true }, output: { text: true } },
     variants: spec ? Object.fromEntries(levels.map(level => [level, { reasoningEffort: level }])) : {},
     ...(group ? { rate: group.rate } : {}),
   }
@@ -36,6 +40,7 @@ export const OpenmindsPlugin = async (input = {}, options = {}) => {
   const baseUrl = new URL(options.baseUrl ?? `${SITE}/v1`).href.replace(/\/+$/, "")
   const panelBase = new URL(options.panelBaseUrl ?? new URL(baseUrl).origin).href.replace(/\/+$/, "")
   const api = createSiteClient(panelBase, baseUrl, options.userAgent)
+  const loadOpenCodeModels = createOpenCodeModelLoader({ fetchImpl: options.openCodeConfigFetch, siteUrl: panelBase })
   const limits = createTurnLimitStore(input.directory ?? input.worktree)
   const renewals = new Map()
   const latestSessions = new Map()
@@ -74,9 +79,6 @@ export const OpenmindsPlugin = async (input = {}, options = {}) => {
 
   async function routes(token, explicit, create, signal) {
     const [groups, keys] = await Promise.all([api.groups(token, signal), api.keys(token, signal)])
-    if (explicit && !keys.some(key => key.active && key.key === explicit && groups.some(group => group.id === key.groupId))) {
-      throw new Error("填写的 API Key 不属于当前 OpenMinds 账号的可用分组")
-    }
     const groupKeys = {}
     for (const group of groups) {
       const chosen = keys.find(key => key.groupId === group.id && key.active && key.key === explicit) ??
@@ -92,6 +94,9 @@ export const OpenmindsPlugin = async (input = {}, options = {}) => {
     const previous = signIns.get(profile.id) ?? Promise.resolve()
     const pending = previous.catch(() => {}).then(async () => {
       const available = await routes(session.accessToken, explicit, !explicit && options.createKeysOnLogin !== false, signal)
+      if (explicit && !Object.values(available.groupKeys).includes(explicit)) {
+        throw new Error("填写的 API Key 不属于当前 OpenMinds 账号的可用分组")
+      }
       const primary = available.groups.find(group => explicit && available.groupKeys[group.id] === explicit) ??
         available.groups.find(group => available.groupKeys[group.id])
       if (!primary) throw new Error("账号没有可用的 OpenAI 分组密钥，请在面板创建 API Key")
@@ -308,9 +313,13 @@ export const OpenmindsPlugin = async (input = {}, options = {}) => {
         if (!auth.panelToken) {
           return Object.fromEntries((await api.models(keyOf(auth), signal)).map(model => [model.id, modelEntry(model.id, model.display_name, baseUrl)]))
         }
-        const [available, profile] = await Promise.all([
-          withSession(auth, token => routes(token, "", false, signal), signal),
+        const [available, profile, configuredModels] = await Promise.all([
+          withSession(auth, token => routes(token, keyOf(auth), false, signal), signal),
           withSession(auth, token => api.profile(token, signal), signal),
+          loadOpenCodeModels(signal).catch(error => {
+            console.warn(`[openminds] Could not load the OpenCode model configuration; using /v1/models: ${error.message}`)
+            return undefined
+          }),
         ])
         const funded = group => (group.source === "dedicated" ? profile.dedicatedBalance : profile.balance) !== undefined &&
           (group.source === "dedicated" ? profile.dedicatedBalance : profile.balance) > 0
@@ -326,6 +335,16 @@ export const OpenmindsPlugin = async (input = {}, options = {}) => {
             const balance = group.source === "dedicated" ? profile.dedicatedBalance : profile.balance
             catalog[model.id] = modelEntry(model.id, model.display_name, baseUrl, group, balance === undefined || balance > 0)
             modelGroups[model.id] = group.id
+          }
+        }
+        if (configuredModels) {
+          const currentGroup = groups.find(group => available.groupKeys[group.id] === keyOf(auth))
+          for (const [id, spec] of Object.entries(configuredModels)) {
+            const group = groups.find(item => item.id === modelGroups[id]) ?? currentGroup
+            if (!group || !available.groupKeys[group.id]) continue
+            const balance = group.source === "dedicated" ? profile.dedicatedBalance : profile.balance
+            catalog[id] = modelEntry(id, spec.name, baseUrl, group, balance === undefined || balance > 0, spec)
+            modelGroups[id] = group.id
           }
         }
         const metadata = { ...auth.metadata, ...available, modelGroups }
